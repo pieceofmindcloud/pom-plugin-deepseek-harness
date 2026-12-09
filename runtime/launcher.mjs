@@ -27,6 +27,7 @@ import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { ensureDsh } from "./dsh-install.mjs";
+import { createToolsApi, serveTool } from "./tools-api.mjs";
 import http from "node:http";
 import net from "node:net";
 import { dirname, join } from "node:path";
@@ -39,6 +40,10 @@ const dshHome = env.DSH_POM_HOME_DIR || join(dataDir, "dsh-home");
 const workspace = env.DSH_POM_WORKSPACE || join(dataDir, "workspace");
 const llmBaseUrl = (env.DSH_POM_LLM_BASE_URL || "").replace(/\/+$/, "");
 const llmApiKey = env.DSH_POM_LLM_API_KEY || "";
+// The node's plugin host API, for the agent events (absent on an older POM).
+const hostApiUrl = (env.DSH_POM_HOST_API_URL || "").replace(/\/+$/, "");
+const hostApiToken = env.DSH_POM_HOST_API_TOKEN || "";
+const OBSERVE_MS = Number(env.DSH_POM_OBSERVE_MS || 3_000);
 /** Build-time runtime facts: the dsh npm dist-tag to track and the node-pty platform. */
 function runtimeInfo() {
   try {
@@ -285,6 +290,18 @@ async function ensureDefaultModel(session, models) {
   log(`default model set to pom/${change.model}`);
 }
 
+/** `POST /api/plugin-host/event` on the node; skipped on a POM that gave no host API. */
+async function postPluginEvent(event) {
+  if (!hostApiUrl || !hostApiToken) return;
+  const response = await fetch(`${hostApiUrl}/event`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-pom-plugin-host-token": hostApiToken },
+    body: JSON.stringify(event),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`event ${event.type}: HTTP ${response.status}`);
+}
+
 // --- Proxy --------------------------------------------------------------------
 
 const HOP_BY_HOP = new Set([
@@ -326,6 +343,8 @@ export function rewriteScript(source) {
     .replaceAll("window.location.origin", "(globalThis.__DSH_POM__?.origin ?? window.location.origin)")
     .replace(/const location = globalThis\.location;/g, "const location = globalThis.__DSH_POM__ ?? globalThis.location;")
     .replaceAll("new EventSource(EVENTS_ENDPOINT)", "new EventSource(new URL(EVENTS_ENDPOINT, globalThis.__DSH_POM__ ?? location.href))")
+    // dsh 0.2.2 renamed it.
+    .replaceAll("new EventSource(EVENTS_ROUTE)", "new EventSource(new URL(EVENTS_ROUTE, globalThis.__DSH_POM__ ?? location.href))")
     // dsh 0.1.7 resolves its stream socket (`api/remote.mux`), uploads and media
     // URLs against `document.baseURI`, which inside the POM is the POM page; the
     // plugin screen sets `__DSH_POM_BASE__` to the proxy route instead.
@@ -387,7 +406,27 @@ export function bootPlan(html, prefix) {
   return { prefix, steps, styles };
 }
 
-function startProxy(port, cookie) {
+/** Reads a small JSON request body; `{}` when empty or not JSON. */
+function jsonBody(request) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size <= 1 << 20) chunks.push(chunk);
+    });
+    request.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
+      } catch {
+        resolve({});
+      }
+    });
+    request.on("error", () => resolve({}));
+  });
+}
+
+function startProxy(port, cookie, tools) {
   const upstream = `127.0.0.1:${port}`;
   const server = http.createServer((request, response) => {
     if (!tokenMatches(request.headers[TOKEN_HEADER])) {
@@ -395,6 +434,15 @@ function startProxy(port, cookie) {
       return;
     }
     const path = forwardedPath(request.url);
+    // The MCP tools (`tools-api.mjs`), called by the plugin library.
+    if (path.startsWith("/tools/") && tools) {
+      jsonBody(request)
+        .then((body) => serveTool(tools, request.method, path, body))
+        .then(({ status, body }) => {
+          response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+        });
+      return;
+    }
     const isBoot = new URL(path, "http://proxy.invalid").pathname === "/__pom/boot";
     const prefix = mountPrefix(request.headers[PREFIX_HEADER]);
 
@@ -510,7 +558,21 @@ async function main() {
       log(error.message);
     });
   }
-  const port = await startProxy(harness.port, cookie);
+  const tools = createToolsApi({
+    call: (endpoint, args) => harnessCall(session, endpoint, args),
+    postEvent: postPluginEvent,
+    workspace,
+    log,
+  });
+  const port = await startProxy(harness.port, cookie, tools);
+  let observingNow = false;
+  const observing = setInterval(() => {
+    // one pass at a time: a slow harness never stacks them
+    if (observingNow) return;
+    observingNow = true;
+    tools.observe().catch((error) => log(`observe: ${error.message}`)).finally(() => (observingNow = false));
+  }, OBSERVE_MS);
+  observing.unref();
   followPomModels(models, session);
   log(`proxy on 127.0.0.1:${port} -> harness 127.0.0.1:${harness.port}; ${models.length} POM model(s)`);
   report({ status: "ready", port, token, models: models.map((model) => model.id), warning });

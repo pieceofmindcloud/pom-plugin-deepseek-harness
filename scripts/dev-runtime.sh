@@ -16,7 +16,7 @@ stage="$root/build/runtime-$platform"
   exit 2
 }
 
-scripts=(launcher.mjs dsh-install.mjs)
+scripts=(launcher.mjs dsh-install.mjs tools-api.mjs)
 excludes=()
 for name in "${scripts[@]}"; do excludes+=("--exclude=./$name"); done
 archive="$out/runtime-$platform.tar.gz"

@@ -9,5 +9,147 @@
     "network": "internet",
     "listen": "loopback",
     "gpu": false
+  },
+  "tools": {
+    "summary": "DeepSeek Harness coding agents: start agents with a task or a goal, message them, read their output, pick their model, stop them.",
+    "list": [
+      {
+        "name": "list_agents",
+        "description": "List the DeepSeek Harness agents (sessions): id, name, whether running.",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "start_agent",
+        "description": "Start a DeepSeek Harness coding agent in the POM workspace and give it a task. Returns its id. With goal true the task becomes a goal the agent keeps working on over several rounds until it is met. Name it '#<room> <task>' to get its finish posted in that OpenMausBot room. Do not poll: its finish arrives as an agent.finished event; read it once then with read_agent.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "task": {
+              "type": "string",
+              "description": "The first prompt, or the goal's objective"
+            },
+            "name": {
+              "type": "string",
+              "description": "The agent's name"
+            },
+            "model": {
+              "type": "string",
+              "description": "A POM model id, or provider/model; the harness default when omitted (see list_models)"
+            },
+            "goal": {
+              "type": "boolean",
+              "description": "Work on the task as a goal until it is met"
+            }
+          },
+          "required": [
+            "task"
+          ]
+        }
+      },
+      {
+        "name": "send_message",
+        "description": "Send a message to an agent. A busy agent gets it after its current turn.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string",
+              "description": "The agent id from start_agent or list_agents"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "text"
+          ]
+        }
+      },
+      {
+        "name": "read_agent",
+        "description": "Read an agent's status (running, idle, needs_input) and its answers. Waits up to 4 s for new output. Pass the returned cursor as since to read only what came after.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string",
+              "description": "The agent id from start_agent or list_agents"
+            },
+            "since": {
+              "type": "integer",
+              "description": "The cursor of the previous read"
+            }
+          },
+          "required": [
+            "agent"
+          ]
+        }
+      },
+      {
+        "name": "stop_agent",
+        "description": "Stop an agent's running turn.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string",
+              "description": "The agent id from start_agent or list_agents"
+            }
+          },
+          "required": [
+            "agent"
+          ]
+        }
+      },
+      {
+        "name": "list_models",
+        "description": "List the models the DeepSeek Harness can use (provider/model) and its default.",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "set_model",
+        "description": "Choose the model an agent uses from its next turn.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string",
+              "description": "The agent id from start_agent or list_agents"
+            },
+            "model": {
+              "type": "string",
+              "description": "A POM model id, or provider/model from list_models"
+            }
+          },
+          "required": [
+            "agent",
+            "model"
+          ]
+        }
+      },
+      {
+        "name": "complete_goal",
+        "description": "Mark an agent's goal as completed, so it stops working on it.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string",
+              "description": "The agent id from start_agent or list_agents"
+            }
+          },
+          "required": [
+            "agent"
+          ]
+        }
+      }
+    ]
   }
 }

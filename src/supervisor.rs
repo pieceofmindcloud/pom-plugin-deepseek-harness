@@ -31,6 +31,15 @@ pub struct Gateway {
     pub openai_base_url: String,
     pub api_key: String,
     pub workspace_root: Option<PathBuf>,
+    /// The node's plugin host API (`host_api`), where the launcher posts the
+    /// agent events; loopback only, absent on an older POM.
+    pub host_api: Option<HostApi>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostApi {
+    pub base_url: String,
+    pub token: String,
 }
 
 impl Gateway {
@@ -49,10 +58,27 @@ impl Gateway {
             .as_str()
             .filter(|path| !path.trim().is_empty())
             .map(PathBuf::from);
+        let host_api = request["host_api"]["base_url"]
+            .as_str()
+            .filter(|url| {
+                url.starts_with("http://127.0.0.1")
+                    || url.starts_with("http://localhost")
+                    || url.starts_with("http://[::1]")
+            })
+            .zip(
+                request["host_api"]["token"]
+                    .as_str()
+                    .filter(|token| !token.is_empty()),
+            )
+            .map(|(base_url, token)| HostApi {
+                base_url: base_url.to_owned(),
+                token: token.to_owned(),
+            });
         Ok(Self {
             openai_base_url: openai_base_url.to_owned(),
             api_key: api_key.to_owned(),
             workspace_root,
+            host_api,
         })
     }
 }
@@ -309,6 +335,22 @@ impl Supervisor {
             .env("DSH_POM_WORKSPACE", workspace)
             .env("DSH_POM_LLM_BASE_URL", &gateway.openai_base_url)
             .env("DSH_POM_LLM_API_KEY", &gateway.api_key)
+            .env(
+                "DSH_POM_HOST_API_URL",
+                gateway
+                    .host_api
+                    .as_ref()
+                    .map(|host| host.base_url.as_str())
+                    .unwrap_or_default(),
+            )
+            .env(
+                "DSH_POM_HOST_API_TOKEN",
+                gateway
+                    .host_api
+                    .as_ref()
+                    .map(|host| host.token.as_str())
+                    .unwrap_or_default(),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -639,10 +681,30 @@ mod tests {
             Ok(Gateway {
                 openai_base_url: "http://127.0.0.1:8080/v1".into(),
                 api_key: "sk-1".into(),
-                workspace_root: None
+                workspace_root: None,
+                host_api: None,
             })
         );
         assert!(Gateway::from_configure(&json!({})).is_err());
+        let with_host = Gateway::from_configure(&json!({
+            "gateway": {"openai_base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-1"},
+            "host_api": {"base_url": "http://127.0.0.1:8080/api/plugin-host", "token": "t0k"}
+        }))
+        .unwrap();
+        assert_eq!(
+            with_host.host_api,
+            Some(HostApi {
+                base_url: "http://127.0.0.1:8080/api/plugin-host".into(),
+                token: "t0k".into()
+            })
+        );
+        // only the node's own loopback API
+        let remote = Gateway::from_configure(&json!({
+            "gateway": {"openai_base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-1"},
+            "host_api": {"base_url": "http://10.0.0.5:8080/api/plugin-host", "token": "t0k"}
+        }))
+        .unwrap();
+        assert_eq!(remote.host_api, None);
         assert!(Gateway::from_configure(
             &json!({"gateway": {"openai_base_url": "file:///etc", "api_key": "sk-1"}})
         )

@@ -87,6 +87,7 @@ rm -rf "$unpack"
 
 cp "$root/runtime/launcher.mjs" "$stage/launcher.mjs"
 cp "$root/runtime/dsh-install.mjs" "$stage/dsh-install.mjs"
+cp "$root/runtime/tools-api.mjs" "$stage/tools-api.mjs"
 printf '{\n  "dsh_track": "%s",\n  "node_version": "%s",\n  "platform": "%s",\n  "node_pty_platform": "%s"\n}\n' \
   "$dsh_version" "$node_version" "$platform" "$keep_pty" > "$stage/runtime.json"
 

@@ -53,6 +53,22 @@ Build on the target platform: the npm install resolves native dependencies (`nod
 
 `.github/workflows/publish-release.yml` is the manual release flow from `pom-plugin-base`, plus a `dsh_version` input: each selected platform installs that harness release from npm, builds, and publishes to GitHub and optionally to the license server. `ci.yml` runs the checks on every push and pull request.
 
+## MCP tools
+
+The plugin offers its coding agents to any MCP client of the node (the POM Chat with `@deepseek_harness`, OpenMausBot bots through their `pom` connector, harness agents), named `deepseek_harness.<tool>`:
+
+| Tool | Does |
+|---|---|
+| `list_agents` | the harness sessions: id, name, running |
+| `start_agent {task, name?, model?, goal?}` | a new session in the POM workspace with its first prompt; with `goal` the task becomes a harness goal it keeps working on until met |
+| `send_message {agent, text}` | queued after the current turn |
+| `read_agent {agent, since?}` | status (`running`, `idle`, `needs_input`), the answers, and a `cursor` for `since` |
+| `stop_agent {agent}` | cancels the running turn |
+| `list_models` / `set_model {agent, model}` | `provider/model`, or a bare id for a POM model |
+| `complete_goal {agent}` | marks the agent's goal completed |
+
+When a turn of an agent a tool started ends, the plugin posts `agent.finished` (or `agent.needs_input`, `agent.failed`) with `{agent, name, summary}` through the node; OpenMausBot posts it into the room named at the start of the agent's name (`#<room> ...`), marked `[deepseek]`.
+
 ## End-to-end test
 
 `tests/e2e/pom-stub.mjs` serves a real POM admin UI build (from the `pom` repository, `apps/frontend`) and mirrors the node's plugin contract: the UI assets, `host.configure`, and the `/api/ui/plugins/:code/proxy/*` route. It uses the real `pom-plugin-host` loading the packaged library. `tests/e2e/mock-pom-llm.mjs` stands in for the POM model endpoint and, with `MOCK_LLM_API_KEY`, rejects any request without that key.

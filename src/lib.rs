@@ -7,6 +7,7 @@
 //! status as the dynamic `ui/runtime.json` asset.
 
 mod supervisor;
+mod tools;
 
 use supervisor::{Gateway, Supervisor};
 
@@ -126,6 +127,14 @@ fn query_inner(state: &PluginState, request: &[u8]) -> Result<Value, String> {
         "ui.upstream" => Ok(state.supervisor.status().upstream_json()),
         // The loader's "Try again". Plugins are local to their node, so every
         // node profile may restart its own harness.
+        // The MCP tools of `release/manifest.json`, each one a launcher route.
+        "rpc.tools.call" => Ok(match state.supervisor.status() {
+            supervisor::Status::Ready { port, token, .. } => tools::call(port, &token, &request),
+            _ => json!({
+                "content": [{"type": "text", "text": "DeepSeek Harness is not running yet"}],
+                "is_error": true
+            }),
+        }),
         "rpc.retry" => Ok(json!({
             "status": if state.supervisor.retry() { "starting" } else { "unconfigured" }
         })),
