@@ -34,6 +34,23 @@ pub struct Gateway {
     /// The node's plugin host API (`host_api`), where the launcher posts the
     /// agent events; loopback only, absent on an older POM.
     pub host_api: Option<HostApi>,
+    /// The node's `/mcp` and this plugin's own plugin-tools key
+    /// (`host.configure.mcp`, asked for by `sandbox.mcp`): the harness's
+    /// agents use POM's and the other plugins' tools through it. Loopback
+    /// only; absent when the POM gives none.
+    pub mcp: Option<Mcp>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mcp {
+    pub url: String,
+    pub api_key: String,
+}
+
+fn is_loopback(url: &str) -> bool {
+    url.starts_with("http://127.0.0.1")
+        || url.starts_with("http://localhost")
+        || url.starts_with("http://[::1]")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,11 +77,7 @@ impl Gateway {
             .map(PathBuf::from);
         let host_api = request["host_api"]["base_url"]
             .as_str()
-            .filter(|url| {
-                url.starts_with("http://127.0.0.1")
-                    || url.starts_with("http://localhost")
-                    || url.starts_with("http://[::1]")
-            })
+            .filter(|url| is_loopback(url))
             .zip(
                 request["host_api"]["token"]
                     .as_str()
@@ -74,11 +87,24 @@ impl Gateway {
                 base_url: base_url.to_owned(),
                 token: token.to_owned(),
             });
+        let mcp = request["mcp"]["url"]
+            .as_str()
+            .filter(|url| is_loopback(url))
+            .zip(
+                request["mcp"]["api_key"]
+                    .as_str()
+                    .filter(|key| !key.is_empty()),
+            )
+            .map(|(url, api_key)| Mcp {
+                url: url.trim_end_matches('/').to_owned(),
+                api_key: api_key.to_owned(),
+            });
         Ok(Self {
             openai_base_url: openai_base_url.to_owned(),
             api_key: api_key.to_owned(),
             workspace_root,
             host_api,
+            mcp,
         })
     }
 }
@@ -335,6 +361,14 @@ impl Supervisor {
             .env("DSH_POM_WORKSPACE", workspace)
             .env("DSH_POM_LLM_BASE_URL", &gateway.openai_base_url)
             .env("DSH_POM_LLM_API_KEY", &gateway.api_key)
+            .env(
+                "DSH_POM_MCP_URL",
+                gateway.mcp.as_ref().map_or("", |mcp| mcp.url.as_str()),
+            )
+            .env(
+                "DSH_POM_MCP_API_KEY",
+                gateway.mcp.as_ref().map_or("", |mcp| mcp.api_key.as_str()),
+            )
             .env(
                 "DSH_POM_HOST_API_URL",
                 gateway
@@ -683,9 +717,28 @@ mod tests {
                 api_key: "sk-1".into(),
                 workspace_root: None,
                 host_api: None,
+                mcp: None,
             })
         );
         assert!(Gateway::from_configure(&json!({})).is_err());
+        let with_mcp = Gateway::from_configure(&json!({
+            "gateway": {"openai_base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-1"},
+            "mcp": {"url": "http://127.0.0.1:8080/mcp/", "api_key": "sk-plugin-tools"}
+        }))
+        .unwrap();
+        assert_eq!(
+            with_mcp.mcp,
+            Some(Mcp {
+                url: "http://127.0.0.1:8080/mcp".into(),
+                api_key: "sk-plugin-tools".into(),
+            })
+        );
+        let remote_mcp = Gateway::from_configure(&json!({
+            "gateway": {"openai_base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-1"},
+            "mcp": {"url": "https://example.com/mcp", "api_key": "secret"}
+        }))
+        .unwrap();
+        assert_eq!(remote_mcp.mcp, None);
         let with_host = Gateway::from_configure(&json!({
             "gateway": {"openai_base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-1"},
             "host_api": {"base_url": "http://127.0.0.1:8080/api/plugin-host", "token": "t0k"}

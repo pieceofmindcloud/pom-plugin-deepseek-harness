@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bootPlan, defaultModelChange, forwardedPath, mountPrefix, parsePomModels, pomPatch, rewriteScript } from "../../runtime/launcher.mjs";
+import { bootPlan, defaultModelChange, forwardedPath, mountPrefix, parsePomModels, pomMcpEntry, pomPatch, rewriteScript } from "../../runtime/launcher.mjs";
 
 test("the forwarded target keeps every byte of the query", () => {
   assert.equal(forwardedPath("/plugins/??@a/b.js,@c/d.js&rev=1"), "/plugins/??@a/b.js,@c/d.js&rev=1");
@@ -131,4 +131,24 @@ test("document.baseURI reads resolve under the POM proxy base", () => {
   const globalThisStub = { __DSH_POM_BASE__: "http://node:8080/api/ui/plugins/deepseek_harness/proxy/" };
   const url = new URL("api/remote.mux", globalThisStub.__DSH_POM_BASE__);
   assert.equal(url.pathname, "/api/ui/plugins/deepseek_harness/proxy/api/remote.mux");
+});
+
+test("POM's /mcp is the harness's MCP server pom, its key only a credential reference", () => {
+  const url = "http://127.0.0.1:8080/mcp";
+  assert.deepEqual(pomMcpEntry(url), {
+    id: "mcp-manager",
+    config: {
+      servers: {
+        pom: {
+          transport: "streamable-http",
+          url,
+          headers: { Authorization: "Bearer ${credential:DSH_POM_MCP_API_KEY}" },
+        },
+      },
+    },
+  });
+  assert.deepEqual(pomPatch([], "http://127.0.0.1:8080/v1", url), [pomMcpEntry(url)]);
+  const both = pomPatch([{ id: "a", name: "a" }], "http://127.0.0.1:8080/v1", url);
+  assert.deepEqual(both.map((entry) => entry.id), ["llm-pi-ai", "mcp-manager"]);
+  assert.deepEqual(pomPatch([{ id: "a", name: "a" }], "http://127.0.0.1:8080/v1").map((entry) => entry.id), ["llm-pi-ai"]);
 });

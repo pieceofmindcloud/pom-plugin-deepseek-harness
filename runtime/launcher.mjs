@@ -40,6 +40,9 @@ const dshHome = env.DSH_POM_HOME_DIR || join(dataDir, "dsh-home");
 const workspace = env.DSH_POM_WORKSPACE || join(dataDir, "workspace");
 const llmBaseUrl = (env.DSH_POM_LLM_BASE_URL || "").replace(/\/+$/, "");
 const llmApiKey = env.DSH_POM_LLM_API_KEY || "";
+// The node's `/mcp` and this plugin's plugin-tools key (`host.configure.mcp`);
+// the key reaches the harness only through its launch environment.
+const pomMcpUrl = env.DSH_POM_MCP_API_KEY ? (env.DSH_POM_MCP_URL || "").replace(/\/+$/, "") : "";
 // The node's plugin host API, for the agent events (absent on an older POM).
 const hostApiUrl = (env.DSH_POM_HOST_API_URL || "").replace(/\/+$/, "");
 const hostApiToken = env.DSH_POM_HOST_API_TOKEN || "";
@@ -131,10 +134,30 @@ function positiveInt(value) {
  * the harness session controller down for good, so the default model is a
  * settings value instead (see `ensureDefaultModel`).
  */
-export function pomPatch(models, baseURL) {
-  if (models.length === 0) return [];
-  const provider = { displayName: "POM", api: "openai-completions", baseURL, apiKeyEnv: "DSH_POM_LLM_API_KEY", models };
-  return [{ id: "llm-pi-ai", config: { providers: { pom: provider } } }];
+export function pomPatch(models, baseURL, mcpUrl = "") {
+  const patch = [];
+  if (models.length > 0) {
+    const provider = { displayName: "POM", api: "openai-completions", baseURL, apiKeyEnv: "DSH_POM_LLM_API_KEY", models };
+    patch.push({ id: "llm-pi-ai", config: { providers: { pom: provider } } });
+  }
+  if (mcpUrl) patch.push(pomMcpEntry(mcpUrl));
+  return patch;
+}
+
+/**
+ * POM's `/mcp` as the harness's MCP server `pom`, so its agents use POM's and
+ * the other plugins' tools. The web profile's `mcp-manager` row has no servers
+ * of its own; the user's servers live in its Settings and stay. The key is a
+ * credential reference the harness resolves from its launch environment, so it
+ * is never written to disk.
+ */
+export function pomMcpEntry(url) {
+  const pom = {
+    transport: "streamable-http",
+    url,
+    headers: { Authorization: "Bearer ${credential:DSH_POM_MCP_API_KEY}" },
+  };
+  return { id: "mcp-manager", config: { servers: { pom } } };
 }
 
 /**
@@ -154,7 +177,7 @@ export function defaultModelChange(current, base, models) {
 /** Rewrite the home-level patch only when its content changes, so the harness reloads only then. */
 function writePomPatch(models) {
   const path = join(dshHome, "cordis.patch.yml");
-  const text = `${JSON.stringify(pomPatch(models, llmBaseUrl), null, 2)}\n`;
+  const text = `${JSON.stringify(pomPatch(models, llmBaseUrl, pomMcpUrl), null, 2)}\n`;
   let current;
   try {
     current = readFileSync(path, "utf8");
