@@ -8,6 +8,7 @@
 
 mod supervisor;
 mod tools;
+mod unpack;
 
 use supervisor::{Gateway, Supervisor};
 
