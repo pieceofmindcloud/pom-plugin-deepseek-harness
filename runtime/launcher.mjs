@@ -25,7 +25,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { ensureDsh } from "./dsh-install.mjs";
 import { createToolsApi, serveTool } from "./tools-api.mjs";
 import http from "node:http";
@@ -601,7 +601,18 @@ async function main() {
   report({ status: "ready", port, token, models: models.map((model) => model.id), warning });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/**
+ * Whether Node was started with this file. On Windows the POM sandbox hands the
+ * plugin its folder through a directory junction: Node resolves the module's
+ * own URL and not `argv[1]`, so comparing the two as they come ended the
+ * process in silence. `import.meta.main` needs Node 24.2.
+ */
+function startedDirectly() {
+  if (typeof import.meta.main === "boolean") return import.meta.main;
+  return Boolean(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+}
+
+if (startedDirectly()) {
   process.stdin.on("end", () => shutdown(0));
   process.stdin.on("error", () => shutdown(0));
   process.stdin.resume();
